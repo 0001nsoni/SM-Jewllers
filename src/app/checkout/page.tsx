@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -13,49 +13,107 @@ import {
   ArrowRight, 
   AlertCircle,
   CheckCircle2,
-  Sparkles
+  Sparkles,
+  User,
+  X
 } from "lucide-react";
 import { useCart } from "@/lib/cart-context";
 import { formatPrice } from "@/lib/utils";
-import { useSession } from "next-auth/react";
+import { useSession, signIn } from "next-auth/react";
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const { items, subtotal, discount, shippingCharge, grandTotal, couponCode, clearCart } = useCart();
 
-  const [fullName, setFullName] = useState(session?.user?.name || "");
-  const [email, setEmail] = useState(session?.user?.email || "");
-  const [phone, setPhone] = useState("+91 98111 22334");
-  const [addressLine1, setAddressLine1] = useState("A-402, Royal Palms Residency");
-  const [addressLine2, setAddressLine2] = useState("Off MG Road, Indiranagar");
-  const [city, setCity] = useState("Bengaluru");
-  const [state, setState] = useState("Karnataka");
-  const [postalCode, setPostalCode] = useState("560038");
+  // Address and contact state
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [addressLine1, setAddressLine1] = useState("");
+  const [addressLine2, setAddressLine2] = useState("");
+  const [city, setCity] = useState("");
+  const [state, setState] = useState("Rajasthan");
+  const [postalCode, setPostalCode] = useState("");
 
   const [paymentMethod, setPaymentMethod] = useState<"RAZORPAY" | "COD">("RAZORPAY");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Authentication barrier modal state
+  const [showAuthModal, setShowAuthModal] = useState(false);
+
+  // Price change consent modal state
+  const [priceChangeDetails, setPriceChangeDetails] = useState<any[] | null>(null);
+
+  // Populate from session or local stored checkout state
+  useEffect(() => {
+    if (session?.user) {
+      if (!fullName && session.user.name) setFullName(session.user.name);
+      if (!email && session.user.email) setEmail(session.user.email);
+    }
+
+    // Restore any previously entered draft address from localStorage
+    try {
+      const saved = localStorage.getItem("smj_checkout_draft");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.fullName && !fullName) setFullName(parsed.fullName);
+        if (parsed.phone && !phone) setPhone(parsed.phone);
+        if (parsed.addressLine1 && !addressLine1) setAddressLine1(parsed.addressLine1);
+        if (parsed.addressLine2 && !addressLine2) setAddressLine2(parsed.addressLine2);
+        if (parsed.city && !city) setCity(parsed.city);
+        if (parsed.state && !state) setState(parsed.state);
+        if (parsed.postalCode && !postalCode) setPostalCode(parsed.postalCode);
+      }
+    } catch {}
+  }, [session]);
+
+  // Persist form inputs as user types to prevent loss on login redirect
+  const saveDraftAddress = (updated: any) => {
+    try {
+      const draft = {
+        fullName,
+        email,
+        phone,
+        addressLine1,
+        addressLine2,
+        city,
+        state,
+        postalCode,
+        ...updated,
+      };
+      localStorage.setItem("smj_checkout_draft", JSON.stringify(draft));
+    } catch {}
+  };
+
   const hasSilver = items.some((i) => i.isSilverEligible);
 
-  const handlePlaceOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePlaceOrder = async (e?: React.FormEvent, acceptUpdatedPrices: boolean = false) => {
+    if (e) e.preventDefault();
     if (items.length === 0) return;
+
+    // 1. Unauthenticated Customer Barrier Check
+    if (status !== "authenticated" || !session?.user) {
+      saveDraftAddress({});
+      setShowAuthModal(true);
+      return;
+    }
 
     setLoading(true);
     setError(null);
+    setPriceChangeDetails(null);
 
     try {
-      // 1. Create order on backend
+      // Create order on backend
       const res = await fetch("/api/orders/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           items,
           shippingAddress: {
-            fullName,
-            email,
+            fullName: fullName || session.user.name || "Patron",
+            email: email || session.user.email,
             phone,
             addressLine1,
             addressLine2,
@@ -66,10 +124,25 @@ export default function CheckoutPage() {
           },
           paymentMethod,
           couponCode,
+          acceptPriceUpdates: acceptUpdatedPrices,
         }),
       });
 
       const data = await res.json();
+
+      // Check if silver prices changed during checkout
+      if (res.status === 409 && data.priceChanged) {
+        setPriceChangeDetails(data.updatedItems);
+        setError(data.error);
+        setLoading(false);
+        return;
+      }
+
+      if (res.status === 401 && data.requireAuth) {
+        setShowAuthModal(true);
+        setLoading(false);
+        return;
+      }
 
       if (!res.ok) {
         setError(data.error || "Failed to create order");
@@ -80,6 +153,7 @@ export default function CheckoutPage() {
       // If COD, order is placed immediately
       if (paymentMethod === "COD") {
         clearCart();
+        try { localStorage.removeItem("smj_checkout_draft"); } catch {}
         router.push(`/checkout/success?orderNumber=${data.orderNumber}&method=COD`);
         return;
       }
@@ -102,6 +176,7 @@ export default function CheckoutPage() {
 
       if (verifyRes.ok) {
         clearCart();
+        try { localStorage.removeItem("smj_checkout_draft"); } catch {}
         router.push(`/checkout/success?orderNumber=${data.orderNumber}&method=RAZORPAY`);
       } else {
         setError(verifyData.error || "Payment verification failed");
@@ -124,257 +199,430 @@ export default function CheckoutPage() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
-      <div className="border-b border-[#C6A46C]/30 pb-4">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+      {/* AUTHENTICATION REQUIRED MODAL FOR UNAUTHENTICATED CUSTOMERS */}
+      {showAuthModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#C6A46C] rounded-lg max-w-md w-full p-6 sm:p-8 space-y-5 shadow-2xl relative animate-in fade-in zoom-in-95 duration-150">
+            <button
+              onClick={() => setShowAuthModal(false)}
+              className="absolute right-4 top-4 text-gray-400 hover:text-gray-700"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="text-center space-y-2">
+              <div className="w-12 h-12 rounded-full bg-[#102C29] text-[#C6A46C] mx-auto flex items-center justify-center border border-[#C6A46C]/40">
+                <Lock className="w-6 h-6" />
+              </div>
+              <h3 className="font-serif text-2xl font-bold text-[#102C29]">
+                Sign in to complete your order
+              </h3>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                Your cart is saved. Sign in or create an account to continue securely with your purchase and receive your verified 925 silver certificate.
+              </p>
+            </div>
+
+            <div className="space-y-3 pt-2">
+              <Link
+                href="/login?callbackUrl=/checkout"
+                className="w-full py-2.5 bg-[#102C29] text-[#F5F0E7] text-xs font-semibold uppercase tracking-wider rounded hover:bg-[#1a4440] transition flex items-center justify-center gap-2"
+              >
+                Sign In to Existing Account <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+
+              <Link
+                href="/register?callbackUrl=/checkout"
+                className="w-full py-2.5 border border-[#C6A46C] text-[#102C29] text-xs font-semibold uppercase tracking-wider rounded hover:bg-[#F5F0E7] transition flex items-center justify-center gap-2"
+              >
+                Create New Account
+              </Link>
+
+              {/* Continue with Google */}
+              <button
+                type="button"
+                onClick={() => signIn("google", { callbackUrl: "/checkout" })}
+                className="w-full py-2.5 border border-gray-300 rounded text-xs font-semibold text-gray-700 hover:bg-gray-50 transition flex items-center justify-center gap-2"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24">
+                  <path
+                    fill="#4285F4"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                  />
+                </svg>
+                Continue with Google
+              </button>
+            </div>
+
+            <div className="text-center pt-2">
+              <Link href="/cart" className="text-xs text-gray-500 hover:text-gray-900 underline">
+                Back to Cart
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PRICE CHANGE ALERT MODAL */}
+      {priceChangeDetails && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#C6A46C] rounded-lg max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center gap-2 text-amber-700 font-serif font-bold text-lg">
+              <Sparkles className="w-5 h-5 text-[#C6A46C]" />
+              Live Bullion Price Update
+            </div>
+            <p className="text-xs text-gray-600 leading-relaxed">
+              Silver bullion market rates updated since you added these items to your bag. Please review the updated prices:
+            </p>
+            <div className="divide-y divide-gray-100 text-xs border rounded p-2 bg-gray-50">
+              {priceChangeDetails.map((it, idx) => (
+                <div key={idx} className="py-1.5 flex justify-between">
+                  <span className="font-medium text-gray-800">{it.productName}</span>
+                  <span>
+                    <span className="line-through text-gray-400 mr-2">{formatPrice(it.cartPrice)}</span>
+                    <span className="font-bold text-[#102C29]">{formatPrice(it.currentPrice)}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => handlePlaceOrder(undefined, true)}
+                className="flex-1 py-2 bg-[#102C29] text-white text-xs font-semibold rounded hover:bg-[#1a4440]"
+              >
+                Accept & Proceed
+              </button>
+              <button
+                type="button"
+                onClick={() => setPriceChangeDetails(null)}
+                className="px-4 py-2 border rounded text-xs font-semibold text-gray-700"
+              >
+                Review Bag
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="border-b border-[#C6A46C]/30 pb-4 mb-8">
         <h1 className="font-serif text-3xl font-bold text-[#102C29]">
-          Secure Checkout
+          Bespoke Checkout
         </h1>
         <p className="text-xs text-gray-500 mt-1">
-          256-bit SSL encrypted transaction with Pan-India insured delivery
+          Complimentary insured transit & authentic SM Jewellers purity certification
         </p>
       </div>
 
-      {error && (
-        <div className="p-4 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
+      {error && !priceChangeDetails && (
+        <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-800 text-xs rounded flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
           <span>{error}</span>
         </div>
       )}
 
-      <form onSubmit={handlePlaceOrder} className="grid grid-cols-1 lg:grid-cols-3 gap-12 items-start">
-        
-        {/* Left 2 Cols: Shipping & Payment Details */}
-        <div className="lg:col-span-2 space-y-8">
-          
-          {/* Shipping Address */}
-          <div className="bg-white border border-[#C6A46C]/30 rounded p-6 sm:p-8 space-y-5 shadow-xs">
-            <h3 className="font-serif text-lg font-bold text-[#102C29] flex items-center gap-2">
-              <Truck className="w-4 h-4 text-[#C6A46C]" /> Shipping & Delivery Address
-            </h3>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+        {/* Left Form Column */}
+        <div className="lg:col-span-7 space-y-8">
+          <form onSubmit={handlePlaceOrder} id="checkout-form" className="space-y-8">
+            {/* Authenticated Patron Badge */}
+            <div className="bg-[#F5F0E7]/60 border border-[#C6A46C]/30 rounded p-4 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-full bg-[#102C29] text-[#C6A46C] flex items-center justify-center font-bold text-xs">
+                  <User className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-[#102C29]">
+                    {session?.user ? `Ordering as ${session.user.name || session.user.email}` : "Ordering as Guest / Patron"}
+                  </p>
+                  <p className="text-[11px] text-gray-500">
+                    {session?.user ? session.user.email : "Sign in to save this order to your permanent patron vault"}
+                  </p>
+                </div>
+              </div>
+              {!session?.user && (
+                <button
+                  type="button"
+                  onClick={() => setShowAuthModal(true)}
+                  className="text-xs font-bold text-[#C6A46C] underline hover:text-[#102C29]"
+                >
+                  Sign In
+                </button>
+              )}
+            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-700">Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 bg-gray-50 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-[#C6A46C]"
-                />
+            {/* Delivery Details */}
+            <section className="bg-white border border-gray-200 rounded p-6 space-y-4">
+              <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
+                <Truck className="w-4 h-4 text-[#C6A46C]" />
+                <h2 className="font-serif text-base font-bold text-[#102C29]">
+                  1. Insured Delivery Address
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => { setFullName(e.target.value); saveDraftAddress({ fullName: e.target.value }); }}
+                    placeholder="Recipient's Name"
+                    className="w-full text-xs px-3 py-2 border border-gray-300 rounded focus:border-[#C6A46C] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Mobile Number (India)</label>
+                  <input
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => { setPhone(e.target.value); saveDraftAddress({ phone: e.target.value }); }}
+                    placeholder="+91 98765 43210"
+                    className="w-full text-xs px-3 py-2 border border-gray-300 rounded focus:border-[#C6A46C] focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-700">Email Address *</label>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Email for Delivery Updates & Invoices</label>
                 <input
                   type="email"
                   required
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 bg-gray-50 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-[#C6A46C]"
+                  onChange={(e) => { setEmail(e.target.value); saveDraftAddress({ email: e.target.value }); }}
+                  placeholder="patron@domain.com"
+                  className="w-full text-xs px-3 py-2 border border-gray-300 rounded focus:border-[#C6A46C] focus:outline-none"
                 />
               </div>
 
-              <div className="sm:col-span-2">
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-700">Phone Number (For Courier OTP & Tracking) *</label>
-                <input
-                  type="tel"
-                  required
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 bg-gray-50 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-[#C6A46C]"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-700">Address Line 1 (Flat/House No, Building) *</label>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Address Line 1</label>
                 <input
                   type="text"
                   required
                   value={addressLine1}
-                  onChange={(e) => setAddressLine1(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 bg-gray-50 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-[#C6A46C]"
+                  onChange={(e) => { setAddressLine1(e.target.value); saveDraftAddress({ addressLine1: e.target.value }); }}
+                  placeholder="House/Flat number, Building, Street"
+                  className="w-full text-xs px-3 py-2 border border-gray-300 rounded focus:border-[#C6A46C] focus:outline-none"
                 />
               </div>
 
-              <div className="sm:col-span-2">
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-700">Address Line 2 (Area, Landmark)</label>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Address Line 2 (Optional)</label>
                 <input
                   type="text"
                   value={addressLine2}
-                  onChange={(e) => setAddressLine2(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 bg-gray-50 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-[#C6A46C]"
+                  onChange={(e) => { setAddressLine2(e.target.value); saveDraftAddress({ addressLine2: e.target.value }); }}
+                  placeholder="Landmark, Area"
+                  className="w-full text-xs px-3 py-2 border border-gray-300 rounded focus:border-[#C6A46C] focus:outline-none"
                 />
               </div>
 
-              <div>
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-700">City *</label>
-                <input
-                  type="text"
-                  required
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 bg-gray-50 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-[#C6A46C]"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-700">State *</label>
-                <input
-                  type="text"
-                  required
-                  value={state}
-                  onChange={(e) => setState(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 bg-gray-50 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-[#C6A46C]"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-700">PIN Code *</label>
-                <input
-                  type="text"
-                  required
-                  maxLength={6}
-                  value={postalCode}
-                  onChange={(e) => setPostalCode(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 bg-gray-50 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-[#C6A46C]"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Payment Method Selection */}
-          <div className="bg-white border border-[#C6A46C]/30 rounded p-6 sm:p-8 space-y-4 shadow-xs">
-            <h3 className="font-serif text-lg font-bold text-[#102C29] flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-[#C6A46C]" /> Select Payment Method
-            </h3>
-
-            <div className="space-y-3">
-              <label
-                className={`flex items-start gap-3 p-4 rounded border cursor-pointer transition-all ${
-                  paymentMethod === "RAZORPAY"
-                    ? "border-[#102C29] bg-[#F5F0E7]/40 ring-1 ring-[#C6A46C]"
-                    : "border-gray-200 hover:border-gray-300"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="payment"
-                  checked={paymentMethod === "RAZORPAY"}
-                  onChange={() => setPaymentMethod("RAZORPAY")}
-                  className="mt-1 text-[#102C29] focus:ring-[#C6A46C]"
-                />
-                <div className="space-y-1">
-                  <span className="font-bold text-xs text-[#102C29] flex items-center gap-2">
-                    <span>Razorpay Online Gateway (UPI, Cards, NetBanking, Wallets)</span>
-                    <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.2 rounded">Recommended</span>
-                  </span>
-                  <p className="text-[11px] text-gray-500">
-                    Pay securely using Google Pay, PhonePe, Paytm, Credit/Debit cards, or Net Banking with instant payment confirmation.
-                  </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">City</label>
+                  <input
+                    type="text"
+                    required
+                    value={city}
+                    onChange={(e) => { setCity(e.target.value); saveDraftAddress({ city: e.target.value }); }}
+                    placeholder="Jaipur / Bengaluru"
+                    className="w-full text-xs px-3 py-2 border border-gray-300 rounded focus:border-[#C6A46C] focus:outline-none"
+                  />
                 </div>
-              </label>
 
-              <label
-                className={`flex items-start gap-3 p-4 rounded border cursor-pointer transition-all ${
-                  paymentMethod === "COD"
-                    ? "border-[#102C29] bg-[#F5F0E7]/40 ring-1 ring-[#C6A46C]"
-                    : "border-gray-200 hover:border-gray-300"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="payment"
-                  checked={paymentMethod === "COD"}
-                  onChange={() => setPaymentMethod("COD")}
-                  className="mt-1 text-[#102C29] focus:ring-[#C6A46C]"
-                />
-                <div className="space-y-1">
-                  <span className="font-bold text-xs text-[#102C29]">
-                    Cash on Delivery (COD)
-                  </span>
-                  <p className="text-[11px] text-gray-500">
-                    Pay in cash or UPI to the courier delivery associate at your doorstep upon receiving your parcel.
-                  </p>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">State</label>
+                  <input
+                    type="text"
+                    required
+                    value={state}
+                    onChange={(e) => { setState(e.target.value); saveDraftAddress({ state: e.target.value }); }}
+                    placeholder="Rajasthan"
+                    className="w-full text-xs px-3 py-2 border border-gray-300 rounded focus:border-[#C6A46C] focus:outline-none"
+                  />
                 </div>
-              </label>
-            </div>
-          </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">PIN Code</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={6}
+                    value={postalCode}
+                    onChange={(e) => { setPostalCode(e.target.value); saveDraftAddress({ postalCode: e.target.value }); }}
+                    placeholder="302003"
+                    className="w-full text-xs px-3 py-2 border border-gray-300 rounded focus:border-[#C6A46C] focus:outline-none font-mono"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Payment Method */}
+            <section className="bg-white border border-gray-200 rounded p-6 space-y-4">
+              <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
+                <CreditCard className="w-4 h-4 text-[#C6A46C]" />
+                <h2 className="font-serif text-base font-bold text-[#102C29]">
+                  2. Select Payment Atelier
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label
+                  onClick={() => setPaymentMethod("RAZORPAY")}
+                  className={`border rounded p-4 cursor-pointer flex flex-col justify-between space-y-3 transition ${
+                    paymentMethod === "RAZORPAY"
+                      ? "border-[#102C29] bg-[#F5F0E7]/40 ring-1 ring-[#102C29]"
+                      : "border-gray-200 hover:border-gray-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-xs text-[#102C29] flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 text-[#C6A46C]" /> Instant Online Payment
+                    </span>
+                    <input
+                      type="radio"
+                      name="payment"
+                      checked={paymentMethod === "RAZORPAY"}
+                      onChange={() => setPaymentMethod("RAZORPAY")}
+                    />
+                  </div>
+                  <p className="text-[11px] text-gray-500">
+                    UPI (Google Pay, PhonePe, Paytm), Credit/Debit Cards & Net Banking.
+                  </p>
+                </label>
+
+                <label
+                  onClick={() => setPaymentMethod("COD")}
+                  className={`border rounded p-4 cursor-pointer flex flex-col justify-between space-y-3 transition ${
+                    paymentMethod === "COD"
+                      ? "border-[#102C29] bg-[#F5F0E7]/40 ring-1 ring-[#102C29]"
+                      : "border-gray-200 hover:border-gray-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-xs text-[#102C29] flex items-center gap-2">
+                      <Banknote className="w-4 h-4 text-[#C6A46C]" /> Cash on Delivery (COD)
+                    </span>
+                    <input
+                      type="radio"
+                      name="payment"
+                      checked={paymentMethod === "COD"}
+                      onChange={() => setPaymentMethod("COD")}
+                    />
+                  </div>
+                  <p className="text-[11px] text-gray-500">
+                    Pay securely in cash or mobile UPI upon physical courier delivery.
+                  </p>
+                </label>
+              </div>
+            </section>
+          </form>
         </div>
 
-        {/* Right 1 Col: Summary & Place Order Button */}
-        <div className="space-y-6">
-          <div className="bg-white border border-[#C6A46C]/30 rounded p-6 space-y-5 shadow-xs">
+        {/* Right Summary Column */}
+        <div className="lg:col-span-5 space-y-6">
+          <div className="bg-white border border-[#C6A46C]/30 rounded p-6 space-y-6 shadow-sm sticky top-24">
             <h3 className="font-serif text-lg font-bold text-[#102C29] border-b border-gray-100 pb-3">
-              Order Details
+              Order Summary ({items.length} items)
             </h3>
 
-            {hasSilver && (
-              <div className="p-3 bg-[#102C29] text-[#F5F0E7] rounded text-xs space-y-1">
-                <p className="font-bold text-[#C6A46C] flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5" /> 925 Hallmark Certificate Included
-                </p>
-                <p className="text-[11px] text-[#BFC3C5]">
-                  Official tamper-proof purity certificate will be issued under your name.
-                </p>
-              </div>
-            )}
-
-            {/* Items snippet */}
-            <div className="divide-y divide-gray-100 max-h-56 overflow-y-auto">
-              {items.map((i) => (
-                <div key={i.id} className="py-2 flex justify-between items-center text-xs">
-                  <div className="pr-2">
-                    <p className="font-semibold text-gray-900 line-clamp-1">{i.name}</p>
-                    <p className="text-[11px] text-gray-500">Qty: {i.quantity}</p>
+            {/* Line items thumbnail review */}
+            <div className="divide-y divide-gray-100 max-h-60 overflow-y-auto pr-1">
+              {items.map((item) => (
+                <div key={item.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2.5 truncate">
+                    {item.image && (
+                      <div className="w-10 h-10 rounded bg-[#F5F0E7] shrink-0 overflow-hidden relative border border-[#C6A46C]/20">
+                        <Image src={item.image} alt={item.name} fill className="object-cover" />
+                      </div>
+                    )}
+                    <div className="truncate">
+                      <p className="font-semibold text-gray-900 truncate">{item.name}</p>
+                      <p className="text-[10px] text-gray-500">Qty: {item.quantity}</p>
+                    </div>
                   </div>
-                  <span className="font-medium text-gray-800">{formatPrice(i.price * i.quantity)}</span>
+                  <span className="font-serif font-bold text-gray-900 shrink-0">
+                    {formatPrice(item.price * item.quantity)}
+                  </span>
                 </div>
               ))}
             </div>
 
-            {/* Cost breakdown */}
-            <div className="space-y-2 text-xs text-gray-600 border-t border-gray-100 pt-3">
-              <div className="flex justify-between">
+            {/* Calculations */}
+            <div className="space-y-2 text-xs border-t border-gray-100 pt-4">
+              <div className="flex justify-between text-gray-600">
                 <span>Subtotal</span>
-                <span>{formatPrice(subtotal)}</span>
+                <span className="font-semibold text-gray-900">{formatPrice(subtotal)}</span>
               </div>
+
               {discount > 0 && (
-                <div className="flex justify-between text-emerald-700 font-semibold">
-                  <span>Coupon Discount</span>
+                <div className="flex justify-between text-emerald-700 font-medium">
+                  <span>Privilege Discount ({couponCode})</span>
                   <span>-{formatPrice(discount)}</span>
                 </div>
               )}
-              <div className="flex justify-between">
-                <span>Insured Shipping</span>
-                <span>{shippingCharge === 0 ? <strong className="text-emerald-700">FREE</strong> : formatPrice(shippingCharge)}</span>
+
+              <div className="flex justify-between text-gray-600">
+                <span>Insured Transit</span>
+                <span className="font-semibold text-gray-900">
+                  {shippingCharge === 0 ? "FREE" : formatPrice(shippingCharge)}
+                </span>
               </div>
-              <div className="flex justify-between">
-                <span>Estimated 3% GST</span>
-                <span>{formatPrice(Math.round(grandTotal * 0.03 * 100) / 100)}</span>
+
+              <div className="flex justify-between text-gray-600">
+                <span>Applicable Jewellery GST (3%)</span>
+                <span className="text-[11px] text-gray-400">Included in prices</span>
               </div>
-              <div className="border-t border-gray-200 pt-3 flex justify-between text-base font-serif font-bold text-[#102C29]">
+
+              <div className="flex justify-between text-base font-serif font-bold text-[#102C29] pt-3 border-t border-gray-200">
                 <span>Total Payable</span>
-                <span>{formatPrice(grandTotal)}</span>
+                <span className="text-[#C6A46C]">{formatPrice(grandTotal)}</span>
               </div>
             </div>
 
-            {/* Place Order CTA */}
+            {hasSilver && (
+              <div className="p-3 bg-[#102C29] text-[#F5F0E7] rounded text-xs flex items-center gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-[#C6A46C] shrink-0" />
+                <span className="text-[11px] leading-tight">
+                  Your order contains verified 92.5 Sterling Silver. An official cryptographic purity certificate will be generated.
+                </span>
+              </div>
+            )}
+
             <button
+              form="checkout-form"
               type="submit"
               disabled={loading}
-              className="w-full py-4 bg-[#C6A46C] text-[#102C29] font-serif font-bold text-xs uppercase tracking-wider rounded hover:bg-[#d4b884] shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full py-3 bg-[#102C29] text-[#F5F0E7] text-xs font-semibold tracking-widest uppercase rounded hover:bg-[#1a4440] transition disabled:opacity-50 flex items-center justify-center gap-2 shadow-xs"
             >
-              <Lock className="w-3.5 h-3.5" />
-              <span>{loading ? "Securing Order..." : `Confirm Order • ${formatPrice(grandTotal)}`}</span>
+              {loading ? "Securing Your Order..." : `Place Order • ${formatPrice(grandTotal)}`}
+              <ArrowRight className="w-4 h-4" />
             </button>
 
-            <p className="text-[10px] text-gray-400 text-center leading-tight">
-              By confirming your order, you accept the SM Jewellers Sales Terms, 7-Day Return Policy, and Purity Certification Terms.
-            </p>
+            <div className="text-center">
+              <p className="text-[10px] text-gray-400 flex items-center justify-center gap-1">
+                <Lock className="w-3 h-3 text-[#C6A46C]" /> 256-bit SSL encrypted checkout
+              </p>
+            </div>
           </div>
         </div>
-      </form>
+      </div>
     </div>
   );
 }

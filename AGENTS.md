@@ -157,14 +157,36 @@ Silver prices represent real financial transactions:
 
 ---
 
-## K. Testing & Verification Checklist
+## K. Customer Journey, Cart Persistence & Order Lifecycle Rules
+
+The customer journey from browsing to order fulfillment must be flawless, resilient, and secure:
+1. **Mandatory Authentication Barrier at Checkout:** Unauthenticated guests may freely browse products and add items to cart. However, order placement (`/api/orders/create`) strictly requires an authenticated session (`401 Unauthorized` with `{ requireAuth: true }`).
+2. **Cart & Checkout Draft Preservation:** When an unauthenticated patron attempts to place an order:
+   - Present the luxury modal: *"Sign in to complete your order"*.
+   - Never wipe cart items during authentication or logout transitions.
+   - Persist customer delivery inputs in client storage (`smj_checkout_draft`) and auto-restore them upon redirection back to `/checkout?callbackUrl=/checkout`.
+3. **Strict Order Ownership & IDOR Protection:**
+   - Every placed order must be linked to the authenticated user (`userId` from session).
+   - Order retrieval (`GET /api/orders` and `GET /api/orders/[id]`) must strictly isolate patron data. Patrons can never view or manipulate orders belonging to other accounts.
+4. **Atomic Inventory Mutation & Cancellation:**
+   - Inventory decrements on order placement must be wrapped in `prisma.$transaction`.
+   - Order cancellations (permitted for `PENDING` and `PROCESSING` orders) must atomize status update and stock replenishment.
+5. **Customer Dashboard Integration:**
+   - `/account/orders` must reflect real-time order history, tracking badges, invoice download links, and certificate viewing.
+   - `/account/orders/[id]` must provide full itemized cost breakdown, shipment timeline progression, cancellation modal, and customer support escalation.
+
+---
+
+## L. Testing & Verification Checklist
 
 Before reporting any task complete:
 1. Run `npx tsc --noEmit` to verify zero static type errors.
 2. Run automated test suites:
-   - `npm test` (Core system tests)
-   - `npm run test:modules` (Silver pricing, invoices, Cloudinary tests)
-   - `npm run test:auth` (OTP, CAPTCHA, authentication tests)
-3. Ensure the development server compiles and boots cleanly on port 3000 (`npm run dev -- -p 3000`).
-4. Update `README.md`, `PROJECT_PROGRESS.md`, and `.env.example` if any models, endpoints, or environment variables changed.
-5. **Report Truthfully:** Never claim a feature or test passed if it was not executed.
+   - `npm test` (Core system tests — 24 scenarios)
+   - `npm run test:modules` (Silver pricing, invoices, Cloudinary tests — 20 scenarios)
+   - `npm run test:auth` (OTP, CAPTCHA, authentication tests — 20 scenarios)
+   - `npm run test:orders` (Order flow, inventory decrements, and IDOR protection tests — 10 scenarios)
+3. Ensure the production build compiles cleanly (`npm run build`).
+4. Ensure the development server compiles and boots cleanly on port 3000 (`npm run dev -- -p 3000`).
+5. Update `README.md`, `PROJECT_PROGRESS.md`, and `.env.example` if any models, endpoints, or environment variables changed.
+6. **Report Truthfully:** Never claim a feature or test passed if it was not executed.

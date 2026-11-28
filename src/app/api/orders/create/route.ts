@@ -23,31 +23,45 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing required checkout parameters" }, { status: 400 });
     }
 
-    // 1. Resolve or create customer account
-    let userId = "";
-    if (session?.user?.email) {
-      const existingUser = await prisma.user.findUnique({
-        where: { email: session.user.email },
-      });
-      if (existingUser) userId = existingUser.id;
+    // 1. Strict Authentication Requirement for Order Placement
+    if (!session?.user?.email) {
+      return NextResponse.json(
+        {
+          error: "Authentication required to place an order. Please sign in or create an account.",
+          requireAuth: true,
+        },
+        { status: 401 }
+      );
     }
 
-    // If guest checkout, link or find user by email provided in address
-    if (!userId) {
-      const guestEmail = shippingAddress.email?.toLowerCase().trim() || "guest@smjewellers.com";
-      let user = await prisma.user.findUnique({ where: { email: guestEmail } });
-      if (!user) {
-        user = await prisma.user.create({
-          data: {
-            name: shippingAddress.fullName,
-            email: guestEmail,
-            phone: shippingAddress.phone,
-            role: "CUSTOMER",
-          },
-        });
-      }
-      userId = user.id;
+    let userId = "";
+    const sessionEmail = session.user.email.toLowerCase().trim();
+    let user = await prisma.user.findUnique({
+      where: { email: sessionEmail },
+    });
+
+    if (!user) {
+      // If session exists (e.g. Google OAuth initial login), create/link account
+      user = await prisma.user.create({
+        data: {
+          name: session.user.name || shippingAddress.fullName,
+          email: sessionEmail,
+          phone: shippingAddress.phone,
+          role: "CUSTOMER",
+          accountStatus: "ACTIVE",
+        },
+      });
     }
+
+    // Verify account status
+    if (user.accountStatus === "SUSPENDED" || user.accountStatus === "BLOCKED") {
+      return NextResponse.json(
+        { error: "Your account is barred from creating orders. Please contact support." },
+        { status: 403 }
+      );
+    }
+
+    userId = user.id;
 
     // 2. Fetch live silver pricing for dynamic items & Cart Price Protection Check
     const silverPricingService = SilverPricingService.getInstance();

@@ -42,7 +42,7 @@ The following matrix documents the exact verified state of each feature in the c
 | **Product Details (`/product/[slug]`)** | **Completed** | Image gallery with thumbnail preview, stock status, weight specifications, purity hallmark callouts, live silver rate banner, customer reviews. | Variant selector (sizes/colors) connected to dynamic SKU inventory. |
 | **Search & Filtering** | **Partial** | Search bar redirects to `/shop?q=...` with server filtering by title and description. | Full-text search indexing, auto-suggestions, fuzzy search. |
 | **Cart Module (`/cart`)** | **Completed** | Client context persisted via `localStorage`, quantity adjust, price recalculation, free shipping progress bar, promo code input. | Sync anonymous cart items with user database cart upon login. |
-| **Checkout (`/checkout`)** | **Completed** | Multi-step shipping address form, payment method selector (COD / Razorpay), order creation with stock reservation and atomic transaction. | Saved address selector for returning patrons. |
+| **Checkout (`/checkout`)** | **Completed** | Strict unauthenticated checkout barrier displaying luxury *"Sign in to complete your order"* modal; preserves cart and shipping draft (`smj_checkout_draft`) across auth redirect (`callbackUrl=/checkout`); atomic order creation with stock reservation. | Saved address quick-selector for returning patrons. |
 | **Cart Price Protection** | **Completed** | Checks submitted cart item prices against current live bullion prices on order creation; rejects with `409 Conflict` if rate shifted by >₹1. | Frontend prompt modal to auto-accept updated prices without emptying cart. |
 | **Authentication (`/login`, `/register`)** | **Completed** | NextAuth JWT strategy, bcryptjs password hashing (cost factor 12), dual login (email or mobile), lockout after 5 failed attempts (15 mins), password strength meter. | Argon2id migration (currently bcryptjs). |
 | **Google OAuth** | **Completed** | NextAuth `GoogleProvider` configured. Auto-verifies email and safely links patron accounts. | Requires production `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. |
@@ -53,7 +53,8 @@ The following matrix documents the exact verified state of each feature in the c
 | **Customer Dashboard (`/account`)** | **Completed** | Patron profile, verification status badges, recent orders table, silver certificate download links. | Edit profile & change password forms. |
 | **Saved Addresses (`/account/addresses`)** | **Completed** | Address book UI with default shipping address indicator. | Add/Edit address modal connected to API. |
 | **Wishlist (`/wishlist`)** | **Completed** | Client context stored in `localStorage`, heart button on product cards, quick add-to-cart. | Database sync for logged-in patrons. |
-| **Order History (`/account/orders`)** | **Completed** | List past orders, order status badges, itemized line items, invoice download button. | Live tracking timeline visualizer. |
+| **Order History (`/account/orders`)** | **Completed** | Connected to real backend (`/api/orders`), patron isolation (IDOR protected), order status badges, itemized line items, invoice download button, live tracking links. | Date range and order status filter pills. |
+| **Order Details (`/account/orders/[id]`)** | **Completed** | Real-time order details (`/api/orders/[id]`), interactive order progression timeline, itemized prices, delivery address, cancellation modal with atomic inventory restocking, invoice & certificate actions. | Real-time chat with support ticket direct link. |
 | **Order Tracking (`/track-order`)** | **Completed** | Lookup by order number and phone/email, displays shipment status and courier partner. | Real-time Courier tracking webhook sync. |
 | **Review Moderation (`/admin/reviews`)** | **Completed** | Admin interface to inspect, approve, or reject customer product reviews. | Frontend review submission modal with verified buyer check. |
 | **Support Tickets (`/admin/support`, `/account/support`)** | **Completed** | Ticket creation, priority management, admin responses, status updates (OPEN, RESOLVED, CLOSED). | Live chat or attachment uploads. |
@@ -69,7 +70,7 @@ The following matrix documents the exact verified state of each feature in the c
 | **Inventory Management (`/admin/inventory`)** | **Completed** | Available/reserved/sold quantities, transaction history log (`InventoryTransaction`), stock adjustment modal. | Multi-warehouse inventory allocation. |
 | **Coupons Engine (`/admin/coupons`, `/api/coupons/validate`)** | **Completed** | Percentage & flat discounts, minimum order value barriers, usage limits, active date range validation. | First-order-only customer coupon rule. |
 | **Database Architecture** | **Completed** | Dual schema (SQLite `prisma/schema.prisma` & PostgreSQL `prisma/schema.postgresql.prisma`), 22 relational models with cascades and indexes. | Automated daily backup cron job. |
-| **Test Suites** | **Completed** | 24-test baseline suite (`npm test`), 20-scenario silver & module test suite (`npm run test:modules`), 20-scenario auth & OTP test suite (`npm run test:auth`). | Playwright end-to-end browser tests. |
+| **Test Suites** | **Completed** | 24-test baseline suite (`npm test`), 20-scenario silver & module suite (`npm run test:modules`), 20-scenario auth & OTP suite (`npm run test:auth`), 10-scenario order flow & IDOR suite (`npm run test:orders`). Total: 74 passing tests. | Playwright end-to-end browser tests. |
 
 ---
 
@@ -112,7 +113,8 @@ SMJewllers/
 ├── scripts/
 │   ├── run-tests.ts                    # Core 24-test system verification suite
 │   ├── test-modules.ts                 # 20-scenario silver pricing & invoice test suite
-│   └── test-auth-security.ts           # 20-scenario OTP, CAPTCHA & auth test suite
+│   ├── test-auth-security.ts           # 20-scenario OTP, CAPTCHA & auth test suite
+│   └── test-order-flow.ts              # 10-scenario order flow, inventory & IDOR suite
 ├── src/
 │   ├── app/
 │   │   ├── (storefront pages)          # Home, About, Contact, FAQs, Policies, Shop
@@ -298,7 +300,7 @@ $$\text{Final Price} = \text{Round}(\text{Taxable Value} + \text{GST})$$
 
 ## 🧪 9. Testing & Quality Assurance
 
-The codebase includes 3 dedicated automated test suites covering 64 critical scenarios:
+The codebase includes 4 dedicated automated test suites covering 74 critical scenarios:
 
 ```bash
 # 1. Core System & Compliance Tests (24 Scenarios)
@@ -309,9 +311,12 @@ npm run test:modules
 
 # 3. Authentication, OTP & Security Tests (20 Scenarios)
 npm run test:auth
+
+# 4. Customer Order Flow, Inventory & IDOR Security Tests (10 Scenarios)
+npm run test:orders
 ```
 
-All 64 scenarios currently pass with zero failures.
+All 74 scenarios currently pass with zero failures.
 
 ---
 
