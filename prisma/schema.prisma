@@ -1,0 +1,752 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  name               String
+  email              String    @unique
+  passwordHash       String?
+  phone              String?   @unique
+  role               String    @default("CUSTOMER") // SUPER_ADMIN, ADMIN, CUSTOMER, INVENTORY_MANAGER, ORDER_MANAGER, SUPPORT_AGENT
+  accountStatus      String    @default("PENDING_VERIFICATION") // PENDING_VERIFICATION, ACTIVE, SUSPENDED, BLOCKED, DELETED
+  emailVerified      DateTime?
+  mobileVerified     DateTime?
+  verificationMethod String?   // EMAIL, MOBILE, BOTH, GOOGLE
+  verifiedAt         DateTime?
+  failedLoginAttempts Int      @default(0)
+  lockoutUntil       DateTime?
+  image              String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  addresses          Address[]
+  orders             Order[]
+  cart               Cart?
+  wishlist           Wishlist?
+  reviews            Review[]
+  supportTickets     SupportTicket[]
+  auditLogs          AuditLog[]
+  silverCertificates SilverCertificate[] @relation("IssuedCertificates")
+  otpVerifications   OTPVerification[]
+  authLogs           AuthenticationLog[]
+}
+
+model Address {
+  id           String   @id @default(cuid())
+  userId       String
+  type         String   @default("SHIPPING") // SHIPPING, BILLING
+  fullName     String
+  phone        String
+  addressLine1 String
+  addressLine2 String?
+  landmark     String?
+  city         String
+  state        String
+  postalCode   String
+  country      String   @default("India")
+  isDefault    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Category {
+  id               String     @id @default(cuid())
+  name             String
+  slug             String     @unique
+  description      String?
+  image            String?
+  parentId         String?
+  isSilverCategory Boolean    @default(false) // true for 925 Sterling Silver, false for Artificial Jewellery
+  displayOrder     Int        @default(0)
+  isActive         Boolean    @default(true)
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  parent        Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  subcategories Category[] @relation("CategoryHierarchy")
+  products      Product[]
+}
+
+model Product {
+  id               String   @id @default(cuid())
+  name             String
+  slug             String   @unique
+  description      String
+  shortDescription String?
+  categoryId       String
+  basePrice        Float
+  mrp              Float
+  discountPercent  Float    @default(0)
+  
+  // 925 Silver Specifics
+  isSilverEligible Boolean  @default(false) // If true, eligible for SM Jewellers 92.5 purity certificate
+  silverPurity     String?  // e.g. "92.5% Sterling Silver"
+  metalWeightGrams Float?   // Weight in grams for certification
+  
+  material         String   // "925 Sterling Silver", "Brass Alloy", "Kundan & Pearls", etc.
+  dimensions       String?
+  sku              String   @unique
+  barcode          String?
+  isFeatured       Boolean  @default(false)
+  isBestSeller     Boolean  @default(false)
+  isNewArrival     Boolean  @default(true)
+  isActive         Boolean  @default(true)
+  metaTitle        String?
+  metaDescription  String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  category          Category           @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  images            ProductImage[]
+  variants          ProductVariant[]
+  inventory         Inventory?
+  cartItems         CartItem[]
+  wishlistItems     WishlistItem[]
+  orderItems        OrderItem[]
+  reviews           Review[]
+  silverCertificates SilverCertificate[]
+  pricing           ProductPricing?
+  priceHistory      ProductPriceHistory[]
+  priceSnapshots    ProductPriceSnapshot[]
+}
+
+model ProductImage {
+  id           String   @id @default(cuid())
+  productId    String
+  url          String
+  altText      String?
+  publicId     String?  // Cloudinary asset public ID
+  format       String?  // webp, jpg, png
+  width        Int?
+  height       Int?
+  bytes        Int?
+  isPrimary    Boolean  @default(false)
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+}
+
+model ProductVariant {
+  id            String   @id @default(cuid())
+  productId     String
+  title         String   // e.g., "Standard", "Size 16", "Gold Plated", "Rose Gold"
+  size          String?
+  color         String?
+  sku           String   @unique
+  price         Float
+  mrp           Float
+  stockQuantity Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  product   Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems CartItem[]
+  inventory Inventory?
+}
+
+model Inventory {
+  id                String   @id @default(cuid())
+  productId         String   @unique
+  variantId         String?  @unique
+  availableQty      Int      @default(0)
+  reservedQty       Int      @default(0)
+  soldQty           Int      @default(0)
+  returnedQty       Int      @default(0)
+  damagedQty        Int      @default(0)
+  lowStockThreshold Int      @default(5)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  product      Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant      ProductVariant?        @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  transactions InventoryTransaction[]
+}
+
+model InventoryTransaction {
+  id                String   @id @default(cuid())
+  inventoryId       String
+  type              String   // PURCHASE, SALE, RESERVATION, RELEASE_RESERVATION, RETURN, DAMAGE, ADJUSTMENT
+  quantity          Int
+  previousQty       Int
+  newQty            Int
+  reason            String?
+  referenceId       String?  // Order ID, Return ID, or Admin adjustment note
+  performedByUserId String?
+  createdAt         DateTime @default(now())
+
+  inventory Inventory @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+}
+
+model Cart {
+  id        String     @id @default(cuid())
+  userId    String     @unique
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+}
+
+model CartItem {
+  id        String   @id @default(cuid())
+  cartId    String
+  productId String
+  variantId String?
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cart    Cart            @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, productId, variantId])
+}
+
+model Wishlist {
+  id        String         @id @default(cuid())
+  userId    String         @unique
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items WishlistItem[]
+}
+
+model WishlistItem {
+  id         String   @id @default(cuid())
+  wishlistId String
+  productId  String
+  createdAt  DateTime @default(now())
+
+  wishlist Wishlist @relation(fields: [wishlistId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([wishlistId, productId])
+}
+
+model Order {
+  id                  String   @id @default(cuid())
+  orderNumber         String   @unique // e.g. SMJ-2026-1001
+  userId              String
+  status              String   @default("PENDING") // PENDING, PAYMENT_CONFIRMED, PROCESSING, PACKED, READY_FOR_DISPATCH, SHIPPED, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, DELAYED, DELIVERY_FAILED, RTO_INITIATED, RETURNED, CANCELLED
+  paymentMethod       String   // RAZORPAY, COD
+  paymentStatus       String   @default("PENDING") // PENDING, PAID, FAILED, REFUNDED
+  
+  subtotal            Float
+  discountAmount      Float    @default(0)
+  shippingCharge      Float    @default(0)
+  taxAmount           Float    @default(0)
+  grandTotal          Float
+  
+  couponCode          String?
+  notes               String?
+  shippingAddressJson String   // Snapshot of shipping address
+  billingAddressJson  String   // Snapshot of billing address
+  
+  awbNumber           String?
+  courierName         String?
+  trackingUrl         String?
+  
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user               User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items              OrderItem[]
+  payments           Payment[]
+  invoice            Invoice?
+  silverCertificates SilverCertificate[]
+  shipment           Shipment?
+  returnRequests     ReturnRequest[]
+  supportTickets     SupportTicket[]
+}
+
+model OrderItem {
+  id                 String   @id @default(cuid())
+  orderId            String
+  productId          String
+  productName        String
+  productSku         String
+  productImage       String?
+  unitPrice          Float
+  quantity           Int
+  totalPrice         Float
+  isSilverEligible   Boolean  @default(false)
+  silverPurity       String?
+  metalWeightGrams   Float?
+
+  order              Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product            Product            @relation(fields: [productId], references: [id], onDelete: Restrict)
+  silverCertificates SilverCertificate[]
+  returnRequests     ReturnRequest[]
+}
+
+model Payment {
+  id                String   @id @default(cuid())
+  orderId           String
+  paymentMethod     String   // RAZORPAY, COD
+  status            String   @default("PENDING") // PENDING, SUCCESS, FAILED, REFUNDED
+  amount            Float
+  currency          String   @default("INR")
+  razorpayOrderId   String?
+  razorpayPaymentId String?  @unique
+  razorpaySignature String?
+  idempotencyKey    String?  @unique
+  rawResponse       String?  // JSON string of gateway response
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model Invoice {
+  id             String   @id @default(cuid())
+  invoiceNumber  String   @unique // e.g. INV-SMJ-2026-0001
+  orderId        String   @unique
+  invoiceDate    DateTime @default(now())
+  subtotal       Float
+  taxAmount      Float
+  shippingCharge Float
+  discountAmount Float
+  grandTotal     Float
+  pdfUrl         String?
+  status         String   @default("ISSUED") // ISSUED, CANCELLED
+  hsnSummary     String?  // JSON string breakdown by HSN
+  cgstAmount     Float    @default(0)
+  sgstAmount     Float    @default(0)
+  igstAmount     Float    @default(0)
+  isInterState   Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  order          Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  invoiceItems   InvoiceItem[]
+  generationLogs InvoiceGenerationLog[]
+}
+
+model SilverCertificate {
+  id                 String    @id @default(cuid())
+  certificateNumber  String    @unique // e.g. SMJ-CERT-2026-0001
+  orderId            String
+  orderItemId        String
+  productId          String
+  customerName       String
+  productName        String
+  productSku         String
+  silverPurity       String    @default("92.5% Sterling Silver")
+  metalWeightGrams   Float?
+  purchaseDate       DateTime
+  issueDate          DateTime  @default(now())
+  verificationUrl    String
+  qrCodeDataUrl      String?
+  pdfUrl             String?
+  status             String    @default("ISSUED") // PENDING, ISSUED, REVOKED
+  revokedReason      String?
+  revokedAt          DateTime?
+  issuedByUserId     String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orderItem  OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  product    Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  issuedBy   User?     @relation("IssuedCertificates", fields: [issuedByUserId], references: [id], onDelete: SetNull)
+}
+
+model Coupon {
+  id                String        @id @default(cuid())
+  code              String        @unique
+  discountType      String        @default("PERCENTAGE") // PERCENTAGE, FIXED
+  discountValue     Float
+  minOrderValue     Float         @default(0)
+  maxDiscountAmount Float?
+  startDate         DateTime      @default(now())
+  endDate           DateTime?
+  usageLimit        Int?
+  timesUsed         Int           @default(0)
+  isFirstOrderOnly  Boolean       @default(false)
+  isActive          Boolean       @default(true)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  usages CouponUsage[]
+}
+
+model CouponUsage {
+  id        String   @id @default(cuid())
+  couponId  String
+  userId    String
+  orderId   String
+  createdAt DateTime @default(now())
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+}
+
+model Shipment {
+  id                String          @id @default(cuid())
+  orderId           String          @unique
+  courierPartner    String          @default("ECOM_EXPRESS") // ECOM_EXPRESS, DELHIVERY, BLUEDART, SHIPROCKET
+  awbNumber         String?         @unique
+  trackingNumber    String?
+  labelUrl          String?
+  status            String          @default("PROCESSING") // PROCESSING, DISPATCHED, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, FAILED, RETURNED
+  currentLocation   String?
+  estimatedDelivery DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  order  Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  events ShipmentEvent[]
+}
+
+model ShipmentEvent {
+  id          String   @id @default(cuid())
+  shipmentId  String
+  status      String
+  location    String?
+  description String
+  eventTime   DateTime @default(now())
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+}
+
+model ReturnRequest {
+  id                String   @id @default(cuid())
+  orderId           String
+  orderItemId       String
+  userId            String
+  reason            String
+  explanation       String
+  imageEvidenceUrls String?  // JSON string array of image URLs
+  status            String   @default("PENDING") // PENDING, APPROVED, REJECTED, REVERSE_PICKUP_SCHEDULED, ITEM_RECEIVED, REFUND_PROCESSED, EXCHANGED
+  rejectionReason   String?
+  reverseAwb        String?
+  refundAmount      Float?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  order     Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  refund    Refund?
+}
+
+model Refund {
+  id              String   @id @default(cuid())
+  returnRequestId String   @unique
+  orderId         String
+  amount          Float
+  mode            String   // ORIGINAL_PAYMENT, STORE_CREDIT
+  transactionRef  String?
+  status          String   @default("PENDING") // PENDING, PROCESSED, FAILED
+  reason          String?
+  createdAt       DateTime @default(now())
+
+  returnRequest ReturnRequest @relation(fields: [returnRequestId], references: [id], onDelete: Cascade)
+}
+
+model Review {
+  id                 String   @id @default(cuid())
+  productId          String
+  userId             String
+  orderId            String?
+  rating             Int      // 1 to 5
+  title              String
+  comment            String
+  isVerifiedPurchase Boolean  @default(false)
+  status             String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  adminReply         String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  product Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  images  ReviewImage[]
+}
+
+model ReviewImage {
+  id        String   @id @default(cuid())
+  reviewId  String
+  url       String
+  createdAt DateTime @default(now())
+
+  review Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+}
+
+model SupportTicket {
+  id               String           @id @default(cuid())
+  ticketId         String           @unique // e.g. TKT-2026-101
+  userId           String
+  orderId          String?
+  subject          String
+  description      String
+  category         String           // ORDER, DELIVERY, DAMAGED_PRODUCT, WRONG_ITEM, SILVER_CERTIFICATE, RETURN_REFUND, PAYMENT, OTHER
+  priority         String           @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
+  status           String           @default("OPEN") // OPEN, IN_PROGRESS, WAITING_FOR_CUSTOMER, RESOLVED, CLOSED
+  assignedToUserId String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order    Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  messages SupportMessage[]
+}
+
+model SupportMessage {
+  id             String   @id @default(cuid())
+  ticketId       String
+  senderId       String
+  senderName     String
+  senderRole     String   // CUSTOMER, ADMIN, SUPPORT_AGENT
+  message        String
+  attachmentUrls String?  // JSON string array
+  createdAt      DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  userEmail   String?
+  action      String   // CREATE_PRODUCT, ISSUE_CERTIFICATE, REVOKE_CERTIFICATE, UPDATE_INVENTORY, etc.
+  entityType  String
+  entityId    String?
+  detailsJson String?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+model SiteSetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  description String?
+  updatedAt   DateTime @updatedAt
+}
+
+// ============================================================================
+// MODULE 2, 3, 4, 5: LIVE JAIPUR SILVER PRICING & PRODUCT PRICING ENGINE
+// ============================================================================
+
+model SilverPriceHistory {
+  id               String    @id @default(cuid())
+  city             String    @default("Jaipur")
+  provider         String    @default("Nebula Metals")
+  purity           String    @default("999")
+  ratePerGram      Float     // 999 rate per gram
+  ratePerKg        Float     // 999 rate per kg
+  gstRate          Float     @default(3.0)
+  baseRate         Float     // Rate excluding GST (used for product pricing)
+  fetchedAt        DateTime  @default(now())
+  sourceTimestamp  DateTime?
+  responseMetadata String?   // Raw JSON response from provider
+
+  @@index([city, fetchedAt])
+}
+
+model SilverPriceSettings {
+  id                   String   @id @default(cuid())
+  isEnabled            Boolean  @default(true)
+  provider             String   @default("Nebula Metals")
+  city                 String   @default("Jaipur")
+  defaultPurity        String   @default("92.5% Sterling Silver")
+  fallbackBaseRate     Float    @default(90.5) // Default ~90,500/kg => 90.5/g
+  makingChargeType     String   @default("PER_GRAM") // FIXED, PER_GRAM, PERCENTAGE
+  defaultMakingCharge  Float    @default(45.0)
+  defaultWastagePercent Float   @default(0.0)
+  maxRateAgeMinutes    Int      @default(60)
+  autoRepriceProducts  Boolean  @default(true)
+  updatedAt            DateTime @updatedAt
+}
+
+model SilverPriceOverride {
+  id           String   @id @default(cuid())
+  previousRate Float
+  newRate      Float
+  adminUserId  String?
+  reason       String
+  createdAt    DateTime @default(now())
+}
+
+model ProductPricing {
+  id                   String   @id @default(cuid())
+  productId            String   @unique
+  pricingMode          String   @default("AUTOMATIC") // AUTOMATIC, MANUAL
+  weightGrams          Float    @default(0)
+  silverPurity         String   @default("92.5% Sterling Silver")
+  makingChargeType     String   @default("PER_GRAM") // FIXED, PER_GRAM, PERCENTAGE
+  makingChargeValue    Float    @default(45.0)
+  wastagePercent       Float    @default(0.0)
+  additionalCharges    Float    @default(0.0)
+  gstRate              Float    @default(3.0)
+  hsnCode              String   @default("71131120") // 71131120 for silver jewellery, 71171990 for imitation jewellery
+  calculatedSilverValue Float   @default(0.0)
+  calculatedMakingCharges Float @default(0.0)
+  calculatedWastage    Float    @default(0.0)
+  taxableAmount        Float    @default(0.0)
+  calculatedGstAmount  Float    @default(0.0)
+  calculatedFinalPrice Float    @default(0.0)
+  lastCalculatedAt     DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+}
+
+model ProductPriceHistory {
+  id              String   @id @default(cuid())
+  productId       String
+  silverRateUsed  Float
+  previousPrice   Float
+  newPrice        Float
+  changeReason    String   // AUTO_SILVER_UPDATE, MANUAL_OVERRIDE, SETTINGS_CHANGE
+  createdAt       DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@index([productId, createdAt])
+}
+
+model ProductPriceSnapshot {
+  id                String   @id @default(cuid())
+  orderId           String
+  orderItemId       String?
+  productId         String
+  productName       String
+  productSku        String
+  silverRateUsed    Float
+  purity            String
+  weightGrams       Float
+  makingChargeType  String
+  makingChargeValue Float
+  makingCharges     Float
+  wastage           Float
+  taxableAmount     Float
+  gstRate           Float
+  gstAmount         Float
+  finalUnitPrice    Float
+  createdAt         DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  @@index([orderId, productId])
+}
+
+// ============================================================================
+// MODULE 7, 8: ITEMIZED INVOICE & DELIVERY WORKFLOW
+// ============================================================================
+
+model InvoiceItem {
+  id            String   @id @default(cuid())
+  invoiceId     String
+  productName   String
+  productSku    String
+  hsnCode       String   @default("71131120")
+  quantity      Int
+  weightGrams   Float?
+  purity        String?
+  unitPrice     Float
+  makingCharges Float    @default(0)
+  taxableAmount Float
+  gstRate       Float    @default(3.0)
+  cgstAmount    Float    @default(0)
+  sgstAmount    Float    @default(0)
+  igstAmount    Float    @default(0)
+  totalAmount   Float
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+}
+
+model InvoiceGenerationLog {
+  id             String   @id @default(cuid())
+  invoiceId      String?
+  orderId        String
+  status         String   // SUCCESS, FAILED, RETRY
+  attemptNumber  Int      @default(1)
+  errorMessage   String?
+  createdAt      DateTime @default(now())
+
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  @@index([orderId])
+}
+
+// ============================================================================
+// MODULE: AUTHENTICATION SECURITY, OTP VERIFICATION & CAPTCHA AUDIT
+// ============================================================================
+
+model OTPVerification {
+  id              String    @id @default(cuid())
+  userId          String?
+  destination     String    // Email address or E.164 mobile number
+  destinationType String    // EMAIL, MOBILE
+  purpose         String    // REGISTRATION, LOGIN, FORGOT_PASSWORD, SENSITIVE_ACTION
+  otpHash         String    // SHA-256 / bcrypt hash of 6-digit OTP
+  expiresAt       DateTime
+  attempts        Int       @default(0)
+  maxAttempts     Int       @default(5)
+  consumedAt      DateTime?
+  resendAvailableAt DateTime
+  ipAddress       String?
+  createdAt       DateTime  @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([destination, purpose])
+  @@index([expiresAt])
+}
+
+model OTPRequestLog {
+  id              String   @id @default(cuid())
+  destinationHash String   // Anonymized hash of destination to prevent enumeration
+  requestIp       String
+  requestType     String   // EMAIL, MOBILE
+  purpose         String   // REGISTRATION, LOGIN, FORGOT_PASSWORD
+  provider        String   // Brevo, MSG91, Simulated
+  status          String   // SENT, RATE_LIMITED, FAILED
+  errorMessage    String?
+  createdAt       DateTime @default(now())
+
+  @@index([destinationHash, createdAt])
+  @@index([requestIp, createdAt])
+}
+
+model AuthenticationLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  email     String?
+  ipAddress String
+  eventType String   // LOGIN_SUCCESS, LOGIN_FAILURE, LOGOUT, REGISTER, PASSWORD_RESET, ACCOUNT_LOCKED
+  success   Boolean
+  details   String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  @@index([userId, createdAt])
+  @@index([ipAddress, createdAt])
+}
+
+model AuthSecuritySettings {
+  id                       String   @id @default("default")
+  emailVerificationEnabled Boolean  @default(true)
+  mobileVerificationEnabled Boolean @default(true)
+  verificationPolicy       String   @default("EITHER") // EITHER, BOTH, EMAIL_ONLY, MOBILE_ONLY
+  otpExpiryMinutes         Int      @default(5)
+  otpResendCooldownSeconds Int      @default(60)
+  maxOtpAttempts           Int      @default(5)
+  captchaEnabled           Boolean  @default(true)
+  captchaProvider          String   @default("CLOUDFLARE_TURNSTILE")
+  emailProvider            String   @default("BREVO")
+  smsProvider              String   @default("MSG91")
+  googleAuthEnabled        Boolean  @default(true)
+  registrationEnabled      Boolean  @default(true)
+  maxFailedLoginsBeforeLock Int     @default(5)
+  lockoutDurationMinutes   Int      @default(15)
+  updatedAt                DateTime @updatedAt
+}

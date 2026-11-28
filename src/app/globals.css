@@ -1,0 +1,77 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --primary-emerald: 16 44 41;      /* #102C29 */
+    --champagne-gold: 198 164 108;    /* #C6A46C */
+    --warm-ivory: 245 240 231;        /* #F5F0E7 */
+    --sterling-silver: 191 195 197;   /* #BFC3C5 */
+    --dark-charcoal: 32 32 32;        /* #202020 */
+  }
+
+  body {
+    background-color: #FDFCFA;
+    color: #202020;
+    font-family: var(--font-sans, "Montserrat", sans-serif);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, h5, h6, .font-serif-luxury {
+    font-family: var(--font-serif, "Playfair Display", Georgia, serif);
+  }
+}
+
+/* Luxury button and badge utility classes */
+.btn-gold {
+  background-color: #C6A46C;
+  color: #102C29;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  transition: all 0.3s ease;
+}
+.btn-gold:hover {
+  background-color: #b59257;
+  color: #081a18;
+  box-shadow: 0 4px 15px rgba(198, 164, 108, 0.3);
+}
+
+.btn-emerald {
+  background-color: #102C29;
+  color: #F5F0E7;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  transition: all 0.3s ease;
+}
+.btn-emerald:hover {
+  background-color: #18423e;
+  box-shadow: 0 4px 15px rgba(16, 44, 41, 0.3);
+}
+
+.gold-border {
+  border-color: rgba(198, 164, 108, 0.4);
+}
+
+.gold-gradient-text {
+  background: linear-gradient(135deg, #d4b884 0%, #C6A46C 50%, #aa864e 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.silver-gradient-text {
+  background: linear-gradient(135deg, #f0f2f3 0%, #BFC3C5 50%, #7c8387 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Subtle luxury animations */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.4s ease-out forwards;
+}

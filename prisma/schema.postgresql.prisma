@@ -1,0 +1,822 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  CUSTOMER
+  INVENTORY_MANAGER
+  ORDER_MANAGER
+  SUPPORT_AGENT
+}
+
+enum AddressType {
+  SHIPPING
+  BILLING
+}
+
+enum OrderStatus {
+  PENDING
+  PAYMENT_CONFIRMED
+  PROCESSING
+  PACKED
+  READY_FOR_DISPATCH
+  SHIPPED
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  DELAYED
+  DELIVERY_FAILED
+  RTO_INITIATED
+  RETURNED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  RAZORPAY
+  COD
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum CertificateStatus {
+  PENDING
+  ISSUED
+  REVOKED
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED
+}
+
+enum TicketCategory {
+  ORDER
+  DELIVERY
+  DAMAGED_PRODUCT
+  WRONG_ITEM
+  SILVER_CERTIFICATE
+  RETURN_REFUND
+  PAYMENT
+  OTHER
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_FOR_CUSTOMER
+  RESOLVED
+  CLOSED
+}
+
+enum InventoryTxType {
+  PURCHASE
+  SALE
+  RESERVATION
+  RELEASE_RESERVATION
+  RETURN
+  DAMAGE
+  ADJUSTMENT
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String
+  email         String    @unique
+  passwordHash  String?
+  phone         String?
+  role          Role      @default(CUSTOMER)
+  emailVerified DateTime?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  addresses          Address[]
+  orders             Order[]
+  cart               Cart?
+  wishlist           Wishlist?
+  reviews            Review[]
+  supportTickets     SupportTicket[]
+  auditLogs          AuditLog[]
+  silverCertificates SilverCertificate[] @relation("IssuedCertificates")
+
+  @@map("users")
+}
+
+model Address {
+  id           String      @id @default(cuid())
+  userId       String
+  type         AddressType @default(SHIPPING)
+  fullName     String
+  phone        String
+  addressLine1 String
+  addressLine2 String?
+  landmark     String?
+  city         String
+  state        String
+  postalCode   String
+  country      String      @default("India")
+  isDefault    Boolean     @default(false)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("addresses")
+}
+
+model Category {
+  id               String     @id @default(cuid())
+  name             String
+  slug             String     @unique
+  description      String?
+  image            String?
+  parentId         String?
+  isSilverCategory Boolean    @default(false)
+  displayOrder     Int        @default(0)
+  isActive         Boolean    @default(true)
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  parent        Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  subcategories Category[] @relation("CategoryHierarchy")
+  products      Product[]
+
+  @@map("categories")
+}
+
+model Product {
+  id               String   @id @default(cuid())
+  name             String
+  slug             String   @unique
+  description      String
+  shortDescription String?
+  categoryId       String
+  basePrice        Decimal  @db.Decimal(10, 2)
+  mrp              Decimal  @db.Decimal(10, 2)
+  discountPercent  Decimal  @default(0) @db.Decimal(5, 2)
+  
+  isSilverEligible Boolean  @default(false)
+  silverPurity     String?
+  metalWeightGrams Decimal? @db.Decimal(8, 2)
+  
+  material         String
+  dimensions       String?
+  sku              String   @unique
+  barcode          String?
+  isFeatured       Boolean  @default(false)
+  isBestSeller     Boolean  @default(false)
+  isNewArrival     Boolean  @default(true)
+  isActive         Boolean  @default(true)
+  metaTitle        String?
+  metaDescription  String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  category           Category            @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  images             ProductImage[]
+  variants           ProductVariant[]
+  inventory          Inventory?
+  cartItems          CartItem[]
+  wishlistItems      WishlistItem[]
+  orderItems         OrderItem[]
+  reviews            Review[]
+  silverCertificates SilverCertificate[]
+  pricing            ProductPricing?
+  priceHistory       ProductPriceHistory[]
+  priceSnapshots     ProductPriceSnapshot[]
+
+  @@map("products")
+}
+
+model ProductImage {
+  id           String   @id @default(cuid())
+  productId    String
+  url          String
+  altText      String?
+  publicId     String?
+  format       String?
+  width        Int?
+  height       Int?
+  bytes        Int?
+  isPrimary    Boolean  @default(false)
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@map("product_images")
+}
+
+model ProductVariant {
+  id            String   @id @default(cuid())
+  productId     String
+  title         String
+  size          String?
+  color         String?
+  sku           String   @unique
+  price         Decimal  @db.Decimal(10, 2)
+  mrp           Decimal  @db.Decimal(10, 2)
+  stockQuantity Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  product   Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems CartItem[]
+  inventory Inventory?
+
+  @@map("product_variants")
+}
+
+model Inventory {
+  id                String   @id @default(cuid())
+  productId         String   @unique
+  variantId         String?  @unique
+  availableQty      Int      @default(0)
+  reservedQty       Int      @default(0)
+  soldQty           Int      @default(0)
+  returnedQty       Int      @default(0)
+  damagedQty        Int      @default(0)
+  lowStockThreshold Int      @default(5)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  product      Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant      ProductVariant?        @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  transactions InventoryTransaction[]
+
+  @@map("inventories")
+}
+
+model InventoryTransaction {
+  id                String          @id @default(cuid())
+  inventoryId       String
+  type              InventoryTxType
+  quantity          Int
+  previousQty       Int
+  newQty            Int
+  reason            String?
+  referenceId       String?
+  performedByUserId String?
+  createdAt         DateTime        @default(now())
+
+  inventory Inventory @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+
+  @@map("inventory_transactions")
+}
+
+model Cart {
+  id        String     @id @default(cuid())
+  userId    String     @unique
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+
+  @@map("carts")
+}
+
+model CartItem {
+  id        String   @id @default(cuid())
+  cartId    String
+  productId String
+  variantId String?
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cart    Cart            @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, productId, variantId])
+  @@map("cart_items")
+}
+
+model Wishlist {
+  id        String         @id @default(cuid())
+  userId    String         @unique
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items WishlistItem[]
+
+  @@map("wishlists")
+}
+
+model WishlistItem {
+  id         String   @id @default(cuid())
+  wishlistId String
+  productId  String
+  createdAt  DateTime @default(now())
+
+  wishlist Wishlist @relation(fields: [wishlistId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([wishlistId, productId])
+  @@map("wishlist_items")
+}
+
+model Order {
+  id                  String        @id @default(cuid())
+  orderNumber         String        @unique
+  userId              String
+  status              OrderStatus   @default(PENDING)
+  paymentMethod       PaymentMethod
+  paymentStatus       PaymentStatus @default(PENDING)
+  
+  subtotal            Decimal       @db.Decimal(10, 2)
+  discountAmount      Decimal       @default(0) @db.Decimal(10, 2)
+  shippingCharge      Decimal       @default(0) @db.Decimal(10, 2)
+  taxAmount           Decimal       @default(0) @db.Decimal(10, 2)
+  grandTotal          Decimal       @db.Decimal(10, 2)
+  
+  couponCode          String?
+  notes               String?
+  shippingAddressJson Json
+  billingAddressJson  Json
+  
+  awbNumber           String?
+  courierName         String?
+  trackingUrl         String?
+  
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  user               User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items              OrderItem[]
+  payments           Payment[]
+  invoice            Invoice?
+  silverCertificates SilverCertificate[]
+  shipment           Shipment?
+  returnRequests     ReturnRequest[]
+  supportTickets     SupportTicket[]
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id                 String   @id @default(cuid())
+  orderId            String
+  productId          String
+  productName        String
+  productSku         String
+  productImage       String?
+  unitPrice          Decimal  @db.Decimal(10, 2)
+  quantity           Int
+  totalPrice         Decimal  @db.Decimal(10, 2)
+  isSilverEligible   Boolean  @default(false)
+  silverPurity       String?
+  metalWeightGrams   Decimal? @db.Decimal(8, 2)
+
+  order              Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product            Product            @relation(fields: [productId], references: [id], onDelete: Restrict)
+  silverCertificates SilverCertificate[]
+  returnRequests     ReturnRequest[]
+
+  @@map("order_items")
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  orderId           String
+  paymentMethod     PaymentMethod
+  status            PaymentStatus @default(PENDING)
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("INR")
+  razorpayOrderId   String?
+  razorpayPaymentId String?       @unique
+  razorpaySignature String?
+  idempotencyKey    String?       @unique
+  rawResponse       Json?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
+
+model Invoice {
+  id             String   @id @default(cuid())
+  invoiceNumber  String   @unique
+  orderId        String   @unique
+  invoiceDate    DateTime @default(now())
+  subtotal       Decimal  @db.Decimal(10, 2)
+  taxAmount      Decimal  @db.Decimal(10, 2)
+  shippingCharge Decimal  @db.Decimal(10, 2)
+  discountAmount Decimal  @db.Decimal(10, 2)
+  grandTotal     Decimal  @db.Decimal(10, 2)
+  pdfUrl         String?
+  status         String   @default("ISSUED")
+  hsnSummary     Json?
+  cgstAmount     Decimal  @default(0) @db.Decimal(10, 2)
+  sgstAmount     Decimal  @default(0) @db.Decimal(10, 2)
+  igstAmount     Decimal  @default(0) @db.Decimal(10, 2)
+  isInterState   Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  order          Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  invoiceItems   InvoiceItem[]
+  generationLogs InvoiceGenerationLog[]
+
+  @@map("invoices")
+}
+
+model SilverCertificate {
+  id                 String            @id @default(cuid())
+  certificateNumber  String            @unique
+  orderId            String
+  orderItemId        String
+  productId          String
+  customerName       String
+  productName        String
+  productSku         String
+  silverPurity       String            @default("92.5% Sterling Silver")
+  metalWeightGrams   Decimal?          @db.Decimal(8, 2)
+  purchaseDate       DateTime
+  issueDate          DateTime          @default(now())
+  verificationUrl    String
+  qrCodeDataUrl      String?
+  pdfUrl             String?
+  status             CertificateStatus @default(ISSUED)
+  revokedReason      String?
+  revokedAt          DateTime?
+  issuedByUserId     String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orderItem  OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  product    Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  issuedBy   User?     @relation("IssuedCertificates", fields: [issuedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("silver_certificates")
+}
+
+model Coupon {
+  id                String       @id @default(cuid())
+  code              String       @unique
+  discountType      DiscountType @default(PERCENTAGE)
+  discountValue     Decimal      @db.Decimal(10, 2)
+  minOrderValue     Decimal      @default(0) @db.Decimal(10, 2)
+  maxDiscountAmount Decimal?     @db.Decimal(10, 2)
+  startDate         DateTime     @default(now())
+  endDate           DateTime?
+  usageLimit        Int?
+  timesUsed         Int          @default(0)
+  isFirstOrderOnly  Boolean      @default(false)
+  isActive          Boolean      @default(true)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  usages CouponUsage[]
+
+  @@map("coupons")
+}
+
+model CouponUsage {
+  id        String   @id @default(cuid())
+  couponId  String
+  userId    String
+  orderId   String
+  createdAt DateTime @default(now())
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+
+  @@map("coupon_usages")
+}
+
+model Shipment {
+  id                String          @id @default(cuid())
+  orderId           String          @unique
+  courierPartner    String          @default("ECOM_EXPRESS")
+  awbNumber         String?         @unique
+  trackingNumber    String?
+  labelUrl          String?
+  status            String          @default("PROCESSING")
+  currentLocation   String?
+  estimatedDelivery DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  order  Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  events ShipmentEvent[]
+
+  @@map("shipments")
+}
+
+model ShipmentEvent {
+  id          String   @id @default(cuid())
+  shipmentId  String
+  status      String
+  location    String?
+  description String
+  eventTime   DateTime @default(now())
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@map("shipment_events")
+}
+
+model ReturnRequest {
+  id                String   @id @default(cuid())
+  orderId           String
+  orderItemId       String
+  userId            String
+  reason            String
+  explanation       String
+  imageEvidenceUrls Json?
+  status            String   @default("PENDING")
+  rejectionReason   String?
+  reverseAwb        String?
+  refundAmount      Decimal? @db.Decimal(10, 2)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  order     Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  refund    Refund?
+
+  @@map("return_requests")
+}
+
+model Refund {
+  id              String   @id @default(cuid())
+  returnRequestId String   @unique
+  orderId         String
+  amount          Decimal  @db.Decimal(10, 2)
+  mode            String
+  transactionRef  String?
+  status          String   @default("PENDING")
+  reason          String?
+  createdAt       DateTime @default(now())
+
+  returnRequest ReturnRequest @relation(fields: [returnRequestId], references: [id], onDelete: Cascade)
+
+  @@map("refunds")
+}
+
+model Review {
+  id                 String   @id @default(cuid())
+  productId          String
+  userId             String
+  orderId            String?
+  rating             Int
+  title              String
+  comment            String
+  isVerifiedPurchase Boolean  @default(false)
+  status             String   @default("PENDING")
+  adminReply         String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  product Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  images  ReviewImage[]
+
+  @@map("reviews")
+}
+
+model ReviewImage {
+  id        String   @id @default(cuid())
+  reviewId  String
+  url       String
+  createdAt DateTime @default(now())
+
+  review Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@map("review_images")
+}
+
+model SupportTicket {
+  id               String         @id @default(cuid())
+  ticketId         String         @unique
+  userId           String
+  orderId          String?
+  subject          String
+  description      String
+  category         TicketCategory
+  priority         TicketPriority @default(MEDIUM)
+  status           TicketStatus   @default(OPEN)
+  assignedToUserId String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order    Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  messages SupportMessage[]
+
+  @@map("support_tickets")
+}
+
+model SupportMessage {
+  id             String   @id @default(cuid())
+  ticketId       String
+  senderId       String
+  senderName     String
+  senderRole     String
+  message        String
+  attachmentUrls Json?
+  createdAt      DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@map("support_messages")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  userEmail   String?
+  action      String
+  entityType  String
+  entityId    String?
+  detailsJson Json?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("audit_logs")
+}
+
+model SiteSetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  description String?
+  updatedAt   DateTime @updatedAt
+
+  @@map("site_settings")
+}
+
+model SilverPriceHistory {
+  id               String    @id @default(cuid())
+  city             String    @default("Jaipur")
+  provider         String    @default("Nebula Metals")
+  purity           String    @default("999")
+  ratePerGram      Decimal   @db.Decimal(10, 2)
+  ratePerKg        Decimal   @db.Decimal(10, 2)
+  gstRate          Decimal   @default(3.0) @db.Decimal(4, 2)
+  baseRate         Decimal   @db.Decimal(10, 2)
+  fetchedAt        DateTime  @default(now())
+  sourceTimestamp  DateTime?
+  responseMetadata Json?
+
+  @@index([city, fetchedAt])
+  @@map("silver_price_history")
+}
+
+model SilverPriceSettings {
+  id                   String   @id @default(cuid())
+  isEnabled            Boolean  @default(true)
+  provider             String   @default("Nebula Metals")
+  city                 String   @default("Jaipur")
+  defaultPurity        String   @default("92.5% Sterling Silver")
+  fallbackBaseRate     Decimal  @default(90.5) @db.Decimal(10, 2)
+  makingChargeType     String   @default("PER_GRAM")
+  defaultMakingCharge  Decimal  @default(45.0) @db.Decimal(10, 2)
+  defaultWastagePercent Decimal @default(0.0) @db.Decimal(4, 2)
+  maxRateAgeMinutes    Int      @default(60)
+  autoRepriceProducts  Boolean  @default(true)
+  updatedAt            DateTime @updatedAt
+
+  @@map("silver_price_settings")
+}
+
+model SilverPriceOverride {
+  id           String   @id @default(cuid())
+  previousRate Decimal  @db.Decimal(10, 2)
+  newRate      Decimal  @db.Decimal(10, 2)
+  adminUserId  String?
+  reason       String
+  createdAt    DateTime @default(now())
+
+  @@map("silver_price_overrides")
+}
+
+model ProductPricing {
+  id                   String   @id @default(cuid())
+  productId            String   @unique
+  pricingMode          String   @default("AUTOMATIC")
+  weightGrams          Decimal  @default(0) @db.Decimal(8, 2)
+  silverPurity         String   @default("92.5% Sterling Silver")
+  makingChargeType     String   @default("PER_GRAM")
+  makingChargeValue    Decimal  @default(45.0) @db.Decimal(10, 2)
+  wastagePercent       Decimal  @default(0.0) @db.Decimal(4, 2)
+  additionalCharges    Decimal  @default(0.0) @db.Decimal(10, 2)
+  gstRate              Decimal  @default(3.0) @db.Decimal(4, 2)
+  hsnCode              String   @default("71131120")
+  calculatedSilverValue Decimal @default(0.0) @db.Decimal(10, 2)
+  calculatedMakingCharges Decimal @default(0.0) @db.Decimal(10, 2)
+  calculatedWastage    Decimal  @default(0.0) @db.Decimal(10, 2)
+  taxableAmount        Decimal  @default(0.0) @db.Decimal(10, 2)
+  calculatedGstAmount  Decimal  @default(0.0) @db.Decimal(10, 2)
+  calculatedFinalPrice Decimal  @default(0.0) @db.Decimal(10, 2)
+  lastCalculatedAt     DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@map("product_pricing")
+}
+
+model ProductPriceHistory {
+  id              String   @id @default(cuid())
+  productId       String
+  silverRateUsed  Decimal  @db.Decimal(10, 2)
+  previousPrice   Decimal  @db.Decimal(10, 2)
+  newPrice        Decimal  @db.Decimal(10, 2)
+  changeReason    String
+  createdAt       DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, createdAt])
+  @@map("product_price_history")
+}
+
+model ProductPriceSnapshot {
+  id                String   @id @default(cuid())
+  orderId           String
+  orderItemId       String?
+  productId         String
+  productName       String
+  productSku        String
+  silverRateUsed    Decimal  @db.Decimal(10, 2)
+  purity            String
+  weightGrams       Decimal  @db.Decimal(8, 2)
+  makingChargeType  String
+  makingChargeValue Decimal  @db.Decimal(10, 2)
+  makingCharges     Decimal  @db.Decimal(10, 2)
+  wastage           Decimal  @db.Decimal(10, 2)
+  taxableAmount     Decimal  @db.Decimal(10, 2)
+  gstRate           Decimal  @db.Decimal(4, 2)
+  gstAmount         Decimal  @db.Decimal(10, 2)
+  finalUnitPrice    Decimal  @db.Decimal(10, 2)
+  createdAt         DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, productId])
+  @@map("product_price_snapshots")
+}
+
+model InvoiceItem {
+  id            String   @id @default(cuid())
+  invoiceId     String
+  productName   String
+  productSku    String
+  hsnCode       String   @default("71131120")
+  quantity      Int
+  weightGrams   Decimal? @db.Decimal(8, 2)
+  purity        String?
+  unitPrice     Decimal  @db.Decimal(10, 2)
+  makingCharges Decimal  @default(0) @db.Decimal(10, 2)
+  taxableAmount Decimal  @db.Decimal(10, 2)
+  gstRate       Decimal  @default(3.0) @db.Decimal(4, 2)
+  cgstAmount    Decimal  @default(0) @db.Decimal(10, 2)
+  sgstAmount    Decimal  @default(0) @db.Decimal(10, 2)
+  igstAmount    Decimal  @default(0) @db.Decimal(10, 2)
+  totalAmount   Decimal  @db.Decimal(10, 2)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("invoice_items")
+}
+
+model InvoiceGenerationLog {
+  id             String   @id @default(cuid())
+  invoiceId      String?
+  orderId        String
+  status         String
+  attemptNumber  Int      @default(1)
+  errorMessage   String?
+  createdAt      DateTime @default(now())
+
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@map("invoice_generation_logs")
+}
